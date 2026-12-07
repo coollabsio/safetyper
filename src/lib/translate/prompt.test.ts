@@ -150,6 +150,21 @@ function run(): void {
   const limited = describeTranslateError(new Error('Rate limit exceeded.'), 'groq');
   assertEqual(limited.opensSettings, false, 'rate limit does not open settings');
   assert(limited.message.includes('Wait a moment'), 'rate limit copy');
+
+  const noCustom = describeTranslateError(new Error('No custom provider is configured'), 'custom');
+  assertEqual(noCustom.opensSettings, true, 'missing custom provider opens settings');
+  assert(noCustom.message.includes('Add a custom provider'), 'missing custom provider copy');
+
+  const customDown = describeTranslateError(
+    new Error('Failed to fetch'),
+    'custom',
+    'https://gateway.example/v1/chat/completions',
+    'My Gateway'
+  );
+  assertEqual(customDown.opensSettings, true, 'unreachable custom provider opens settings');
+  assert(customDown.message.includes('My Gateway'), 'custom provider is named');
+  assert(customDown.message.includes('gateway.example'), 'custom endpoint is shown');
+  assert(!customDown.message.includes('Ollama'), 'custom copy does not mention Ollama');
 }
 
 run();

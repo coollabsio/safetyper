@@ -14,11 +14,12 @@ export interface TranslateErrorInfo {
 export function describeTranslateError(
   error: unknown,
   provider: ApiProvider,
-  endpoint?: string
+  endpoint?: string,
+  name?: string
 ): TranslateErrorInfo {
   const message = error instanceof Error ? error.message : 'Translation failed.';
   const lower = message.toLowerCase();
-  const providerName = PROVIDER_CONFIG[provider].name;
+  const providerName = name || PROVIDER_CONFIG[provider].name;
 
   if (
     lower.includes('timed out') ||
@@ -50,6 +51,21 @@ export function describeTranslateError(
   if (lower.includes('invalid') && lower.includes('api key')) {
     return {
       message: `The saved ${providerName} API key looks invalid. Update it in Settings.`,
+      opensSettings: true,
+    };
+  }
+
+  if (provider === 'custom' && lower.includes('no custom provider')) {
+    return {
+      message: 'Add a custom provider in Settings before translating.',
+      opensSettings: true,
+    };
+  }
+
+  if (provider === 'custom' && isUnreachable(lower)) {
+    const where = endpoint ? ` at ${endpoint}` : '';
+    return {
+      message: `Can't reach ${providerName}${where}. Check its base URL in Settings, then try again.`,
       opensSettings: true,
     };
   }

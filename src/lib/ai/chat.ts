@@ -7,7 +7,15 @@ import { browser } from 'wxt/browser';
 import { DEFAULT_OLLAMA_ENDPOINT, DEFAULT_PROVIDER, PROVIDER_CONFIG } from '~/lib/content/config';
 import type { ApiProvider } from '~/lib/content/types';
 import { OllamaFlight } from './ollama-flight';
-import { runProviderChat } from './provider-chat';
+import { runProviderChat, TokenLimitError } from './provider-chat';
+import {
+  activeCustomProviderFromStorage,
+  CUSTOM_PROVIDER_STORAGE_KEYS,
+  customChatUrl,
+  customHeaders,
+  replyBudget,
+  type CustomProvider,
+} from './custom-providers';
 import { isAbortError, isRequestTimeout } from './timeout';
 
 const editorFlight = new OllamaFlight();
@@ -56,32 +64,57 @@ function stringSetting(value: unknown, fallback: string): string {
 }
 
 export async function resolveProvider(): Promise<ResolvedProvider> {
+  return (await loadProvider()).resolved;
+}
+
+/**
+ * One storage read for everything a request needs, so the endpoint and the
+ * credentials always come from the same custom entry.
+ */
+async function loadProvider(): Promise<{
+  resolved: ResolvedProvider;
+  custom: CustomProvider | null;
+}> {
   const stored = await browser.storage.local.get([
     'selectedProvider',
     'selectedModel',
     'groqSelectedModel',
     'ollamaSelectedModel',
     'ollamaEndpoint',
+    ...CUSTOM_PROVIDER_STORAGE_KEYS,
   ]);
   const provider = isProvider(stored.selectedProvider) ? stored.selectedProvider : DEFAULT_PROVIDER;
   const config = PROVIDER_CONFIG[provider];
+
+  if (provider === 'custom') {
+    const custom = activeCustomProviderFromStorage(stored);
+    if (!custom) {
+      throw new ChatError('No custom provider is configured. Add one in Settings.', { provider });
+    }
+    return {
+      resolved: {
+        provider,
+        providerName: custom.name,
+        model: custom.model,
+        endpoint: customChatUrl(custom.baseUrl),
+      },
+      custom,
+    };
+  }
+
   const model = stringSetting(stored[config.modelStorageKey], config.defaultModel);
 
   if (provider === 'ollama') {
     const base = stringSetting(stored.ollamaEndpoint, DEFAULT_OLLAMA_ENDPOINT).replace(/\/+$/, '');
     return {
-      provider,
-      providerName: config.name,
-      model,
-      endpoint: base,
+      resolved: { provider, providerName: config.name, model, endpoint: base },
+      custom: null,
     };
   }
 
   return {
-    provider,
-    providerName: config.name,
-    model,
-    endpoint: config.chatEndpoint,
+    resolved: { provider, providerName: config.name, model, endpoint: config.chatEndpoint },
+    custom: null,
   };
 }
 
@@ -93,11 +126,13 @@ export async function completeChat(input: {
   /** Ask Ollama to return a JSON object. Translation leaves this unset. */
   json?: boolean;
 }): Promise<string> {
-  const resolved = await resolveProvider();
+  const { resolved, custom } = await loadProvider();
   const config = PROVIDER_CONFIG[resolved.provider];
   const headers: Record<string, string> = {};
 
-  if (config.requiresApiKey) {
+  if (custom) {
+    Object.assign(headers, customHeaders(custom));
+  } else if (config.requiresApiKey) {
     const stored = await browser.storage.local.get([config.keyStorageKey]);
     const apiKey = stored[config.keyStorageKey];
     if (typeof apiKey !== 'string' || apiKey.length === 0) {
@@ -133,13 +168,18 @@ export async function completeChat(input: {
       model: resolved.model,
       messages: input.messages,
       temperature: input.temperature,
-      maxTokens: input.maxTokens ?? 512,
+      maxTokens: replyBudget(resolved.provider, input.maxTokens ?? 512),
       json: input.json === true && resolved.provider === 'ollama',
       kind: 'check',
       signal: owned.signal,
     });
   } catch (error) {
     if (isAbortError(error) || isRequestTimeout(error)) throw error;
+    if (error instanceof TokenLimitError) {
+      throw new ChatError(`${resolved.providerName}: ${error.message}`, {
+        provider: resolved.provider,
+      });
+    }
     const status = readStatus(error);
     const detail = error instanceof Error ? error.message : '';
     const ollamaBlocked = resolved.provider === 'ollama' && status === 403;
@@ -155,8 +195,12 @@ export async function completeChat(input: {
         provider: resolved.provider,
       });
     }
+    const hint =
+      resolved.provider === 'custom'
+        ? 'Check its base URL in Settings.'
+        : 'If this is Ollama, confirm it is running.';
     throw new ChatError(
-      `Could not reach ${resolved.providerName} at ${resolved.endpoint}. If this is Ollama, confirm it is running.`,
+      `Could not reach ${resolved.providerName} at ${resolved.endpoint}. ${hint}`,
       { provider: resolved.provider }
     );
   } finally {

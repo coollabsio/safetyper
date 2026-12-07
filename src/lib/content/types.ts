@@ -1,3 +1,4 @@
+import type { CustomProvider } from '../ai/custom-providers';
 /**
  * Type definitions for SafeTyper content script
  */
@@ -7,7 +8,7 @@ import type { WritingGoals } from '../goals';
 /**
  * Supported API providers
  */
-export type ApiProvider = 'openrouter' | 'groq' | 'ollama';
+export type ApiProvider = 'openrouter' | 'groq' | 'ollama' | 'custom';
 
 /**
  * OpenRouter API Message
@@ -107,6 +108,11 @@ export interface StorageSchema {
   disabledGroups?: string[];
   translateDraftEpoch?: number;
   translateSelectionHandoff?: { text: string; at: number; translation?: string; detected?: string };
+  /** OpenAI-compatible providers added by the user; see lib/ai/custom-providers.ts. */
+  customProviders?: CustomProvider[];
+  activeCustomProviderId?: string;
+  /** Model lists per custom endpoint, keyed by a hash of URL, key and headers. */
+  customCachedModels?: Record<string, { models: OpenRouterModel[]; fetchedAt: number }>;
 }
 
 /**

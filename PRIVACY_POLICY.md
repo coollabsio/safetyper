@@ -21,8 +21,7 @@ The providers in this version are:
 - **OpenRouter.** The text and your OpenRouter API key are sent to OpenRouter (`https://openrouter.ai`). See [OpenRouter's privacy policy](https://openrouter.ai/privacy).
 - **Groq.** The text and your Groq API key are sent to Groq (`https://api.groq.com`). See [Groq's privacy policy](https://groq.com/privacy-policy).
 - **Ollama, on your machine.** Checks go to the base URL you set, at that server's `/v1/chat/completions` path. The default is `http://localhost:11434`. When that address is on your computer, the text stays on your machine. If you change the URL to another host, the text is sent to that host instead. SafeTyper does not add its own hop in between.
-
-This version does not have a separate provider for other local OpenAI-compatible servers (for example LM Studio). The Ollama setting lists models with Ollama's `/api/tags` endpoint. A different local server will not work as a supported provider unless it speaks that Ollama API as well as the chat endpoint above.
+- **Custom OpenAI-compatible providers.** You can add your own providers, each with a base URL, an optional API key and optional extra headers. Checks and translations go to that base URL's `/chat/completions` path, and model lists come from its `/models` path. The text, the API key (as the `Authorization` header) and the extra headers you entered are sent to that host and to no other. Whether the text leaves your machine depends on the address: a server on your computer keeps it local, and a remote service receives it under that service's own privacy policy. SafeTyper does not add its own hop in between.
 
 A check result may be kept in memory for a few minutes so the same passage is not sent again. That cache is not written to disk and disappears when the page or the extension's background script is discarded.
 
@@ -35,6 +34,7 @@ SafeTyper stores settings in the browser's extension storage (`browser.storage.l
 - the provider you selected
 - your OpenRouter and Groq API keys
 - the Ollama base URL and selected models
+- your custom providers (name, base URL, API key, extra headers and model), which one is active, and the model lists they returned, kept for up to 24 hours under a hashed key that does not contain the API key
 - an optional custom system prompt
 - light or dark theme
 - whether you finished onboarding
@@ -46,7 +46,7 @@ SafeTyper stores settings in the browser's extension storage (`browser.storage.l
 - suggestion groups you turned off
 - a selection you chose to open in the Translate tab, kept until that tab shows it
 
-API keys are sent only to the matching provider, as the `Authorization` header. They are not sent to coolLabs. Extension storage is removed when you uninstall SafeTyper.
+API keys are sent only to the matching provider, as the `Authorization` header; a custom provider's key and extra headers go only to its own base URL. They are not sent to coolLabs. Extension storage is removed when you uninstall SafeTyper.
 
 SafeTyper does not store the text of the pages you visit. It does not use analytics or tracking. It does not sell data.
 

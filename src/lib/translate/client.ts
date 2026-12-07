@@ -19,6 +19,11 @@ import {
   timeoutMessage,
   withTimeout,
 } from '../ai/timeout';
+import {
+  activeCustomProviderFromStorage,
+  CUSTOM_PROVIDER_STORAGE_KEYS,
+  customChatUrl,
+} from '../ai/custom-providers';
 import { describeTranslateError } from './errors';
 import { isAutoDetect, languageName } from './languages';
 import { buildTranslationPayload, isSingleWord, parseTranslationResponse } from './prompt';
@@ -36,6 +41,7 @@ export class TranslateError extends Error {
 
 interface ProviderSettings {
   provider: ApiProvider;
+  providerName: string;
   model: string;
   endpoint: string;
   apiKey: string;
@@ -110,11 +116,19 @@ export async function translateText(
 }
 
 function toTranslateError(error: unknown, settings: ProviderSettings): TranslateError {
-  const described = describeTranslateError(error, settings.provider, settings.endpoint);
+  const described = describeTranslateError(
+    error,
+    settings.provider,
+    settings.endpoint,
+    settings.providerName
+  );
   return new TranslateError(described.message, described.opensSettings);
 }
 
 function assertProviderReady(settings: ProviderSettings): void {
+  if (settings.provider === 'custom' && !settings.endpoint) {
+    throw new TranslateError('Add a custom provider in Settings before translating.', true);
+  }
   const config = PROVIDER_CONFIG[settings.provider];
   if (!config.requiresApiKey) return;
 
@@ -141,10 +155,23 @@ async function readProviderSettings(): Promise<ProviderSettings> {
     'openRouterKey',
     'groqKey',
     'ollamaEndpoint',
+    ...CUSTOM_PROVIDER_STORAGE_KEYS,
   ]);
 
   const provider = isProvider(stored.selectedProvider) ? stored.selectedProvider : DEFAULT_PROVIDER;
   const config = PROVIDER_CONFIG[provider];
+
+  if (provider === 'custom') {
+    const custom = activeCustomProviderFromStorage(stored);
+    return {
+      provider,
+      providerName: custom?.name ?? config.name,
+      model: custom?.model ?? '',
+      endpoint: custom ? customChatUrl(custom.baseUrl) : '',
+      apiKey: custom?.apiKey ?? '',
+    };
+  }
+
   const storedModel = stored[config.modelStorageKey];
   const model = typeof storedModel === 'string' && storedModel ? storedModel : config.defaultModel;
   const endpoint =
@@ -154,9 +181,9 @@ async function readProviderSettings(): Promise<ProviderSettings> {
   const storedKey = provider === 'ollama' ? '' : stored[config.keyStorageKey];
   const apiKey = typeof storedKey === 'string' ? storedKey : '';
 
-  return { provider, model, endpoint, apiKey };
+  return { provider, providerName: config.name, model, endpoint, apiKey };
 }
 
 function isProvider(value: unknown): value is ApiProvider {
-  return value === 'openrouter' || value === 'groq' || value === 'ollama';
+  return typeof value === 'string' && value in PROVIDER_CONFIG;
 }

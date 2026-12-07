@@ -2,12 +2,12 @@
 
 > A Grammarly alternative, where YOU own what you type on your keyboard.
 
-SafeTyper is a browser extension that provides grammar and spelling suggestions powered by AI models through [OpenRouter](https://openrouter.ai), [Groq](https://groq.com), or a local [Ollama](https://ollama.com) instance. Text is sent only to the provider you select, and only when you run a check. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
+SafeTyper is a browser extension that provides grammar and spelling suggestions powered by AI models through [OpenRouter](https://openrouter.ai), [Groq](https://groq.com), a local [Ollama](https://ollama.com) instance, or any OpenAI-compatible API you add. Text is sent only to the provider you select, and only when you run a check. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
 
 ## Features
 
 - **Universal Input Detection** — works on any editable field across the web
-- **Multiple AI Providers** — OpenRouter (GPT, Claude, Gemini, Llama), Groq (Llama, Gemma, Mixtral), and Ollama (local models)
+- **Multiple AI Providers** — OpenRouter (GPT, Claude, Gemini, Llama), Groq (Llama, Gemma, Mixtral), Ollama (local models), and your own OpenAI-compatible endpoints
 - **Smart Caching** — reduces API calls and improves response time
 - **Visual Diff Display** — inline highlighting of changes
 - **Adaptive Icon Positioning** — smart placement for any input field size
@@ -138,6 +138,18 @@ OLLAMA_ORIGINS="chrome-extension://*,moz-extension://*" ollama serve
 ### Custom Endpoint
 
 The default endpoint is `http://localhost:11434`. If your Ollama instance runs on a different host or port, you can change it in the extension popup under the Ollama provider settings.
+
+## Using a custom OpenAI-compatible provider
+
+Any service or server that implements the OpenAI chat completions API can be added as a custom provider: hosted gateways, other AI providers, or local servers such as LM Studio or vLLM. You can save several and switch between them.
+
+1. In the popup, open **Settings** and choose **+ Add custom provider…** in the **API Provider** menu. The onboarding wizard offers the same option as **Custom (OpenAI-compatible)**.
+2. Enter a name and the **Base URL**, for example `https://api.example.com/v1`. SafeTyper sends requests to `<base URL>/chat/completions` and lists models from `<base URL>/models`. A query string such as `?api-version=...` is kept after the path.
+3. Enter an **API key** if the service needs one. It is sent as `Authorization: Bearer <key>`, only to that base URL. Leave it empty for local servers without authentication.
+4. If the service needs other headers (for example a session or routing header), add them under **Extra headers**, one `Name: value` per line.
+5. Click **Check Connection**, pick a model, and click **Save Settings**. If the server has no `/models` endpoint, type the model id and choose **Use “…”**.
+
+To edit or remove a custom provider, select it in the **API Provider** menu. Removing the provider in use switches SafeTyper to another custom provider, or to OpenRouter when none is left.
 
 ## CI/CD
 

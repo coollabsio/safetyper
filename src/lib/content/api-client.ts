@@ -37,6 +37,10 @@ import {
 } from '../ai/timeout';
 import { interpretCheckReply } from './check-result';
 import {
+  activeCustomProviderFromStorage,
+  CUSTOM_PROVIDER_STORAGE_KEYS,
+} from '../ai/custom-providers';
+import {
   applySuggestions,
   hydrateSuggestion,
   suggestionsFromDiff,
@@ -95,8 +99,13 @@ const cache = new SimpleCache();
  * Generate cache key from text. The full prompt is included so a goals change
  * cannot reuse a check or rewrite made for different goals.
  */
-function getCacheKey(kind: string, text: string, model: string, prompt: string): string {
-  return `${kind}:${model}:${prompt}:${text}`;
+function getCacheKey(
+  kind: string,
+  text: string,
+  context: Pick<ModelContext, 'providerKey' | 'model'>,
+  prompt: string
+): string {
+  return `${kind}:${context.providerKey}:${context.model}:${prompt}:${text}`;
 }
 
 export interface GrammarCheckResult {
@@ -123,6 +132,8 @@ function assertWithinLimit(text: string): void {
 
 interface ModelContext {
   provider: ApiProvider;
+  /** Provider plus the custom entry id, so two custom servers never share cached results. */
+  providerKey: string;
   model: string;
   basePrompt: string;
   usingCustomPrompt: boolean;
@@ -137,24 +148,29 @@ async function loadModelContext(): Promise<ModelContext> {
     'ollamaSelectedModel',
     'customSystemPrompt',
     WRITING_GOALS_STORAGE_KEY,
+    ...CUSTOM_PROVIDER_STORAGE_KEYS,
   ]);
   const provider: ApiProvider =
     (typeof result.selectedProvider === 'string' &&
       result.selectedProvider in PROVIDER_CONFIG &&
       (result.selectedProvider as ApiProvider)) ||
     DEFAULT_PROVIDER;
+  const activeCustom = provider === 'custom' ? activeCustomProviderFromStorage(result) : null;
   const storedModel =
     provider === 'openrouter'
       ? result.selectedModel
       : provider === 'groq'
         ? result.groqSelectedModel
-        : result.ollamaSelectedModel;
+        : provider === 'custom'
+          ? activeCustom?.model
+          : result.ollamaSelectedModel;
   const model =
     (typeof storedModel === 'string' && storedModel) || PROVIDER_CONFIG[provider].defaultModel;
   const custom =
     typeof result.customSystemPrompt === 'string' ? result.customSystemPrompt.trim() : '';
   return {
     provider,
+    providerKey: activeCustom ? `custom:${activeCustom.id}` : provider,
     model,
     basePrompt: custom || DEFAULT_SYSTEM_PROMPT,
     usingCustomPrompt: custom.length > 0,
@@ -248,7 +264,7 @@ export async function checkGrammar(text: string, requestId?: string): Promise<Gr
     dictionary
   );
 
-  const cacheKey = getCacheKey('check', text, context.model, systemPrompt);
+  const cacheKey = getCacheKey('check', text, context, systemPrompt);
   const cachedResult = cache.get(cacheKey);
   if (cachedResult) {
     if (import.meta.env.DEV) {
@@ -292,7 +308,7 @@ export async function rewritePassage(text: string, optionId: RewriteOptionId): P
 
   const context = await loadModelContext();
   const systemPrompt = composeSystemPrompt(rewriteSystemPrompt(option), context.goals);
-  const cacheKey = getCacheKey(`rewrite:${option.id}`, text, context.model, systemPrompt);
+  const cacheKey = getCacheKey(`rewrite:${option.id}`, text, context, systemPrompt);
   const cachedResult = cache.get(cacheKey);
   if (cachedResult) return cachedResult.correctedText;
 

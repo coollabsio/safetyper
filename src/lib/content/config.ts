@@ -101,6 +101,21 @@ export const PROVIDER_CONFIG = {
     requiresReferer: false,
     requiresApiKey: false,
   },
+  // Endpoint, key, and model come from the active entry in customProviders.
+  custom: {
+    name: 'Custom',
+    defaultModel: '',
+    chatEndpoint: '',
+    modelsEndpoint: '',
+    keyPrefix: '',
+    keyRegex: /.*/,
+    keyStorageKey: 'customProviders' as const,
+    modelStorageKey: 'customProviders' as const,
+    cachedModelsStorageKey: 'customCachedModels' as const,
+    keysUrl: '',
+    requiresReferer: false,
+    requiresApiKey: false,
+  },
 } as const satisfies Record<ApiProvider, object>;
 
 /**

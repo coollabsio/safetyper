@@ -6,6 +6,10 @@
 import { browser } from 'wxt/browser';
 import { stateManager } from './state-manager';
 import { checkGrammar, GrammarCheckCancelled, rewritePassage } from './api-client';
+import {
+  activeCustomProviderFromStorage,
+  CUSTOM_PROVIDER_STORAGE_KEYS,
+} from '../ai/custom-providers';
 import { OLLAMA_LOADING_HINT_MS } from '../ai/timeout';
 import { cancelAutoCheck, getAutoCheckSnapshot, refreshAutoCheckIssues } from './auto-check-state';
 import { dismissalsFor, rememberDismissal, withoutDismissed } from './dismissals';
@@ -693,7 +697,13 @@ export function showPopup(e: Event): void {
 
   // Check if API key exists for the active provider
   browser.storage.local
-    .get(['selectedProvider', 'openRouterKey', 'groqKey', 'darkMode'])
+    .get([
+      'selectedProvider',
+      'openRouterKey',
+      'groqKey',
+      'darkMode',
+      ...CUSTOM_PROVIDER_STORAGE_KEYS,
+    ])
     .then((result) => {
       if (stateManager.getPopup() !== popup) return;
       // Refresh theme from storage to avoid stale cached value
@@ -711,9 +721,11 @@ export function showPopup(e: Event): void {
       const hasApiKey =
         provider === 'ollama'
           ? true
-          : provider === 'openrouter'
-            ? !!result.openRouterKey
-            : !!result.groqKey;
+          : provider === 'custom'
+            ? activeCustomProviderFromStorage(result) !== null
+            : provider === 'openrouter'
+              ? !!result.openRouterKey
+              : !!result.groqKey;
 
       if (popup) {
         const content = popupContent(popup);
@@ -732,8 +744,12 @@ export function showPopup(e: Event): void {
               checkBtn.addEventListener('click', handleGrammarCheck);
             }
           } else {
+            const setupMessage =
+              provider === 'custom'
+                ? 'Add a custom provider in Settings to get started.'
+                : 'Add an API key in Settings to get started.';
             content.innerHTML = `
-            <p class="st-error">Add an API key in Settings to get started.</p>
+            <p class="st-error">${setupMessage}</p>
             <button type="button" class="st-btn st-settings">Open settings</button>
           `;
           }

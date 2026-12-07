@@ -10,6 +10,21 @@ import { installSelectionTranslate } from '@/lib/selection-translate/background'
 import { featureForRequest, OllamaFlight } from '@/lib/ai/ollama-flight';
 import { runProviderChat } from '@/lib/ai/provider-chat';
 import {
+  activeCustomProviderFromStorage,
+  CUSTOM_CACHED_MODELS_STORAGE_KEY,
+  CUSTOM_PROVIDER_STORAGE_KEYS,
+  customChatUrl,
+  customHeaders,
+  customModelsUrl,
+  fingerprint,
+  normalizeBaseUrl,
+  parseCustomModelList,
+  sanitizeHeaders,
+  validateBaseUrl,
+  validateCustomApiKey,
+  type CustomProvider,
+} from '@/lib/ai/custom-providers';
+import {
   isAbortError,
   isRequestTimeout,
   MODELS_TIMEOUT_MS,
@@ -271,6 +286,111 @@ export default defineBackground(() => {
     }
   }
 
+  /** Popup, onboarding and editor pages, as opposed to content scripts in web pages. */
+  function isExtensionPage(sender: { url?: string; tab?: { url?: string } }): boolean {
+    const origin = browser.runtime.getURL('/');
+    return typeof sender.url === 'string' && sender.url.startsWith(origin);
+  }
+
+  /**
+   * Settings pages send the entry being edited so an unsaved base URL or key can be
+   * tested. Content scripts cannot do this; they always get the saved active entry.
+   */
+  async function customProviderForRequest(
+    candidate: unknown,
+    allowUnsaved: boolean
+  ): Promise<CustomProvider | null> {
+    if (allowUnsaved && candidate && typeof candidate === 'object') {
+      const record = candidate as Record<string, unknown>;
+      const baseUrl = typeof record.baseUrl === 'string' ? normalizeBaseUrl(record.baseUrl) : '';
+      const urlError = validateBaseUrl(baseUrl);
+      if (urlError) throw new Error(urlError);
+      const apiKey = typeof record.apiKey === 'string' ? record.apiKey.trim() : '';
+      const keyError = validateCustomApiKey(apiKey);
+      if (keyError) throw new Error(keyError);
+      return {
+        id: '',
+        name: baseUrl,
+        baseUrl,
+        apiKey,
+        model: '',
+        headers: sanitizeHeaders(record.headers),
+      };
+    }
+    const stored = await browser.storage.local.get([...CUSTOM_PROVIDER_STORAGE_KEYS]);
+    return activeCustomProviderFromStorage(stored);
+  }
+
+  type CachedModelList = { models?: unknown; fetchedAt?: number };
+
+  // Cache writes run one at a time: each reads the latest cache and adds its entry,
+  // so two parallel fetches cannot overwrite each other's result.
+  let customCacheWrites: Promise<void> = Promise.resolve();
+
+  function writeCustomModelCache(cacheId: string, models: unknown[], ttl: number): Promise<void> {
+    const write = async (): Promise<void> => {
+      const stored = await browser.storage.local.get([CUSTOM_CACHED_MODELS_STORAGE_KEY]);
+      const cache = (stored[CUSTOM_CACHED_MODELS_STORAGE_KEY] ?? {}) as Record<
+        string,
+        CachedModelList
+      >;
+      // Expired entries are dropped on every write, so tests of unsaved or
+      // removed providers expire instead of piling up.
+      const now = Date.now();
+      const kept: Record<string, CachedModelList> = {};
+      for (const [key, entry] of Object.entries(cache)) {
+        if (typeof entry?.fetchedAt === 'number' && now - entry.fetchedAt < ttl) kept[key] = entry;
+      }
+      kept[cacheId] = { models, fetchedAt: now };
+      await browser.storage.local.set({ [CUSTOM_CACHED_MODELS_STORAGE_KEY]: kept });
+    };
+    const next = customCacheWrites.then(write, write);
+    customCacheWrites = next.catch(() => undefined);
+    return next;
+  }
+
+  async function fetchCustomModels(
+    custom: CustomProvider,
+    force: boolean,
+    ttl: number
+  ): Promise<Array<{ id: string; name: string; pricing: { prompt: string; completion: string } }>> {
+    // Keyed by a hash of URL, key and headers: a changed key or routing header gets its
+    // own list, and no part of the key is written to storage.
+    const cacheId = await fingerprint(
+      JSON.stringify([custom.baseUrl, custom.apiKey, customHeaders(custom)])
+    );
+    const stored = await browser.storage.local.get([CUSTOM_CACHED_MODELS_STORAGE_KEY]);
+    const cache = (stored[CUSTOM_CACHED_MODELS_STORAGE_KEY] ?? {}) as Record<
+      string,
+      CachedModelList
+    >;
+    const hit = cache[cacheId];
+    if (
+      !force &&
+      hit &&
+      Array.isArray(hit.models) &&
+      typeof hit.fetchedAt === 'number' &&
+      Date.now() - hit.fetchedAt < ttl
+    ) {
+      return hit.models;
+    }
+
+    const response = await fetch(customModelsUrl(custom.baseUrl), {
+      headers: customHeaders(custom),
+      signal: AbortSignal.timeout(MODELS_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to fetch models: ${response.status}`);
+    }
+    const models = parseCustomModelList(await response.json()).map((id) => ({
+      id,
+      name: id,
+      pricing: { prompt: '0', completion: '0' },
+    }));
+    await writeCustomModelCache(cacheId, models, ttl);
+    return models;
+  }
+
   // Auto-inject API keys from environment on startup (dev mode only)
   if (import.meta.env.DEV) {
     const devKeys: Record<string, string> = {};
@@ -327,6 +447,20 @@ export default defineBackground(() => {
               (storedProvider as ApiProvider)) ||
             DEFAULT_PROVIDER;
           const providerConfig = PROVIDER_CONFIG[provider];
+
+          if (provider === 'custom') {
+            const custom = await customProviderForRequest(
+              message.customProvider,
+              isExtensionPage(sender)
+            );
+            if (!custom) {
+              sendResponse({ success: false, error: 'No custom provider is configured' });
+              return;
+            }
+            const models = await fetchCustomModels(custom, message.force === true, CACHE_TTL);
+            sendResponse({ success: true, data: models });
+            return;
+          }
 
           // Check cache first (unless force refresh)
           if (!message.force) {
@@ -509,6 +643,7 @@ export default defineBackground(() => {
             'openRouterKey',
             'groqKey',
             'ollamaEndpoint',
+            ...CUSTOM_PROVIDER_STORAGE_KEYS,
           ]);
           provider =
             (typeof result.selectedProvider === 'string' &&
@@ -518,8 +653,22 @@ export default defineBackground(() => {
           const providerConfig = PROVIDER_CONFIG[provider];
           const headers: Record<string, string> = {};
           let endpoint: string = providerConfig.chatEndpoint;
+          let payload = message.payload ?? {};
 
-          if (providerConfig.requiresApiKey) {
+          if (provider === 'custom') {
+            const custom = activeCustomProviderFromStorage(result);
+            if (!custom) {
+              finish({ success: false, error: 'No custom provider is configured' }, true);
+              return;
+            }
+            endpoint = customChatUrl(custom.baseUrl);
+            Object.assign(headers, customHeaders(custom));
+            // Some OpenAI-compatible servers reject response_format. Text is the default anyway.
+            const body: Record<string, unknown> = { ...(payload as Record<string, unknown>) };
+            delete body.response_format;
+            if (custom.model) body.model = custom.model;
+            payload = body;
+          } else if (providerConfig.requiresApiKey) {
             const apiKey = result[providerConfig.keyStorageKey];
             if (!apiKey) {
               finish({ success: false, error: 'API key not configured' }, true);
@@ -548,7 +697,6 @@ export default defineBackground(() => {
             return;
           }
 
-          const payload = message.payload ?? {};
           const messages = Array.isArray(payload.messages) ? payload.messages : [];
           const content = await runProviderChat({
             provider,

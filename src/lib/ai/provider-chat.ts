@@ -46,6 +46,26 @@ export function readAssistantContent(payload: unknown): string {
   return typeof content === 'string' ? content : '';
 }
 
+/**
+ * True when an OpenAI-style reply stopped at the token cap. Reasoning models count their
+ * hidden reasoning toward max_tokens, so they can hit the cap before writing any answer.
+ */
+export function stoppedAtTokenLimit(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const choices = (payload as Record<string, unknown>).choices;
+  if (!Array.isArray(choices) || !choices[0] || typeof choices[0] !== 'object') return false;
+  return (choices[0] as { finish_reason?: unknown }).finish_reason === 'length';
+}
+
+export class TokenLimitError extends Error {
+  constructor() {
+    super(
+      'The model reached its reply limit before answering, probably while reasoning. Try a model without reasoning, or a shorter passage.'
+    );
+    this.name = 'TokenLimitError';
+  }
+}
+
 export function readProviderError(payload: unknown): string {
   if (!payload || typeof payload !== 'object') return '';
   const record = payload as Record<string, unknown>;
@@ -109,5 +129,7 @@ export async function runProviderChat(input: ProviderChatInput): Promise<string>
       `API request failed with status ${response.status}${detail ? `: ${detail}` : ''}`
     );
   }
-  return readAssistantContent(payload);
+  const content = readAssistantContent(payload);
+  if (!content.trim() && stoppedAtTokenLimit(payload)) throw new TokenLimitError();
+  return content;
 }
