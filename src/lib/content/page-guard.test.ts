@@ -20,6 +20,7 @@ import {
   sameMatchList,
   shouldRunContentScript,
   snapshotLooksLikeEditor,
+  startInEditorFrame,
   TRANSLATE_FRAME_STYLE,
   type ControlSignals,
   type EditorSnapshot,
@@ -331,6 +332,34 @@ function run(): void {
     !contentScriptShouldStart(widget as unknown as Window, {} as Document),
     'a cross-origin widget still fails closed when the guard cannot read it'
   );
+
+  const frame = widget as unknown as Window;
+  const doc = new EventTarget();
+  let editable = false;
+  const editorDoc = Object.assign(doc, {
+    body: {
+      get isContentEditable() {
+        return editable;
+      },
+      getAttribute: () => null,
+    },
+    querySelectorAll: () => [],
+  }) as unknown as Document;
+  const starts: string[] = [];
+  startInEditorFrame(frame, editorDoc, () => starts.push('editor'));
+  startInEditorFrame(
+    { ...widget, location: { href: turnstile } } as unknown as Window,
+    editorDoc,
+    () => starts.push('captcha')
+  );
+  doc.dispatchEvent(new Event('focus'));
+  assert(!starts.length, 'focus in an empty widget does not start either script');
+  editable = true;
+  doc.dispatchEvent(new Event('focus'));
+  doc.dispatchEvent(new Event('focus'));
+  assert(starts.join() === 'editor', 'a late editor starts once and a blocked frame stays idle');
+  startInEditorFrame(frame, editorDoc, () => starts.push('ready'));
+  assert(starts.includes('ready'), 'an existing editor starts without waiting for focus');
 
   const bare: EditorSnapshot = {
     bodyEditable: false,

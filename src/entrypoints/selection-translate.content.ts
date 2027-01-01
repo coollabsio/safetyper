@@ -5,7 +5,7 @@
 
 import '~/assets/fonts/fonts.css';
 import { injectFrameStyles, TRANSLATE_FRAME_STYLE } from '~/lib/content/frame-styles';
-import { CONTENT_SCRIPT_EXCLUDE_MATCHES, contentScriptShouldStart } from '~/lib/content/page-guard';
+import { CONTENT_SCRIPT_EXCLUDE_MATCHES, inEditorFrame } from '~/lib/content/page-guard';
 import { startSelectionTranslate } from '~/lib/selection-translate/controller';
 
 export default defineContentScript({
@@ -15,12 +15,11 @@ export default defineContentScript({
   matchAboutBlank: false,
   cssInjectionMode: 'manual',
   runAt: 'document_idle',
-  main() {
-    if (!contentScriptShouldStart(window, document)) return;
+  main: inEditorFrame(() => {
     const marker = window as Window & { __safetyperTranslateBoot?: boolean };
     if (marker.__safetyperTranslateBoot) return;
     marker.__safetyperTranslateBoot = true;
     void injectFrameStyles(TRANSLATE_FRAME_STYLE);
     startSelectionTranslate();
-  },
+  }),
 });

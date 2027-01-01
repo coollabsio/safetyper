@@ -30,7 +30,7 @@ import { CONFIG } from '~/lib/content/config';
 import { startAutoCheck } from '~/lib/content/auto-check-runner';
 import { startContentFeatures } from '~/lib/content/content-boot';
 import { CONTENT_FRAME_STYLE, injectFrameStyles } from '~/lib/content/frame-styles';
-import { CONTENT_SCRIPT_EXCLUDE_MATCHES, contentScriptShouldStart } from '~/lib/content/page-guard';
+import { CONTENT_SCRIPT_EXCLUDE_MATCHES, inEditorFrame } from '~/lib/content/page-guard';
 
 export default defineContentScript({
   matches: ['<all_urls>'],
@@ -42,9 +42,7 @@ export default defineContentScript({
   matchAboutBlank: false,
   // CSS is inserted only after the guard below. Manifest CSS would enter every frame first.
   cssInjectionMode: 'manual',
-  main() {
-    if (!contentScriptShouldStart(window, document)) return;
-
+  main: inEditorFrame(() => {
     // Manifest registration plus the dev-mode programmatic registration can
     // inject this file twice. A second copy would subscribe another auto-check
     // and fire a duplicate Ollama request for every pause in typing.
@@ -383,5 +381,5 @@ export default defineContentScript({
     if (import.meta.env.DEV) {
       console.log('[SafeTyper] ✅ Content script fully initialized and ready');
     }
-  },
+  }),
 });
