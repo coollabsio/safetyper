@@ -7,6 +7,7 @@ export default defineConfig({
       'src/lib/editor/**/*.test.ts',
       'src/lib/ai/**/*.test.ts',
       'src/lib/content/copy-full-text.test.ts',
+      'src/lib/content/lexical.test.ts',
     ],
   },
 });

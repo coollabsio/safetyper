@@ -2,6 +2,7 @@
  * DOM utility functions for SafeTyper content script
  */
 
+import { lexicalRoot, lexicalText } from './lexical';
 import type { Position } from './types';
 import { iconPixelSize } from './icon-metrics';
 import { anchorIconPosition } from './icon-placement';
@@ -429,6 +430,8 @@ export function isComplexEditor(element: HTMLElement): boolean {
   if (element.contentEditable !== 'true' && !element.isContentEditable) return false;
 
   // Known editors (fast path)
+  const lexical = lexicalRoot(element);
+  if (lexical) return !lexicalText(lexical);
   if (
     element.classList.contains('ProseMirror') ||
     element.classList.contains('tiptap') ||
