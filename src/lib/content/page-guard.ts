@@ -434,3 +434,25 @@ export function contentScriptShouldStart(win: Window, doc: Document): boolean {
     return readTopFrame(win);
   }
 }
+
+/** Cross-origin editors may mount after document_idle. Recheck before focusin
+ * so the first edit works without observing every mutation in every widget. */
+export function startInEditorFrame(win: Window, doc: Document, start: () => void): void {
+  if (contentScriptShouldStart(win, doc)) {
+    start();
+    return;
+  }
+  if (isBlockedFrameUrl(readHref(win))) return;
+
+  function retry(): void {
+    if (!contentScriptShouldStart(win, doc)) return;
+    doc.removeEventListener('focus', retry, true);
+    start();
+  }
+
+  doc.addEventListener('focus', retry, true);
+}
+
+export function inEditorFrame(start: () => void): () => void {
+  return () => startInEditorFrame(window, document, start);
+}
