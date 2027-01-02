@@ -61,6 +61,7 @@ import {
   removeSuggestion,
   type Suggestion,
 } from './suggestions';
+import { lexicalRoot, lexicalText, replaceLexicalText } from './lexical';
 import { iconPositionMoved, iconStaysShown, iconTransformValue } from './icon-placement';
 import {
   calculateIconPosition,
@@ -1205,7 +1206,31 @@ function focusSuggestion(content: HTMLElement, index: number): void {
   if (button) focusControl(button, false);
 }
 
-function writeSession(session: SuggestionSession): void {
+async function writeSession(
+  content: HTMLElement,
+  session: SuggestionSession,
+  next: string
+): Promise<boolean> {
+  const root = session.anchor && lexicalRoot(session.anchor);
+  if (root) {
+    const applied = await replaceLexicalText(
+      root,
+      session.prefix + session.workingText + session.suffix,
+      session.prefix + next + session.suffix
+    );
+    if (!applied) {
+      session.canApply = false;
+      session.isComplex = true;
+      renderSuggestionCards(content, session);
+      return false;
+    }
+  }
+  session.workingText = next;
+  if (!root) writeField(session);
+  return true;
+}
+
+function writeField(session: SuggestionSession): void {
   if (!session.canApply || !session.anchor) return;
   const anchor = session.anchor;
   if (anchor instanceof HTMLInputElement || anchor instanceof HTMLTextAreaElement) {
@@ -1321,7 +1346,7 @@ function showCopyFullTextFeedback(content: HTMLElement, session: SuggestionSessi
   }, COPY_FULL_TEXT_FEEDBACK_MS);
 }
 
-function acceptVisible(content: HTMLElement, session: SuggestionSession): void {
+async function acceptVisible(content: HTMLElement, session: SuggestionSession): Promise<void> {
   const visible = visibleSuggestions(session);
   if (session.isComplex) {
     if (copyFullTextBusy) return;
@@ -1341,23 +1366,26 @@ function acceptVisible(content: HTMLElement, session: SuggestionSession): void {
     });
     return;
   }
+  let text = session.workingText;
+  let remaining = session.suggestions;
   const ordered = [...visible].sort((a, b) => b.start - a.start);
   for (const suggestion of ordered) {
-    const applied = applySuggestion(session.workingText, suggestion);
+    const applied = applySuggestion(text, suggestion);
     if (!applied.changed) {
-      session.suggestions = session.suggestions.filter((item) => item.id !== suggestion.id);
+      remaining = remaining.filter((item) => item.id !== suggestion.id);
       continue;
     }
-    session.workingText = applied.text;
-    session.suggestions = removeSuggestion(
-      session.suggestions,
+    text = applied.text;
+    remaining = removeSuggestion(
+      remaining,
       suggestion.id,
       applied.start,
       applied.end,
       applied.delta
     );
   }
-  writeSession(session);
+  if (!(await writeSession(content, session, text))) return;
+  session.suggestions = remaining;
   session.initialEmpty = false;
   if (session.anchor && getAutoCheckSnapshot().field === session.anchor) {
     refreshAutoCheckIssues();
@@ -1510,7 +1538,7 @@ function renderSuggestionCards(
     }
     acceptAll.onclick = () => {
       if (acceptAll.disabled) return;
-      acceptVisible(content, session);
+      void acceptVisible(content, session);
     };
   }
   if (rewriteButton instanceof HTMLButtonElement) {
@@ -1645,7 +1673,7 @@ function renderRewriteCard(
   accept.type = 'button';
   accept.className = 'st-btn st-btn-primary';
   accept.textContent = session.isComplex ? 'Copy rewrite' : 'Accept';
-  accept.addEventListener('click', () => {
+  accept.addEventListener('click', async () => {
     if (session.isComplex) {
       void copyText(rewrite.text).then((ok) => {
         if (!ok) {
@@ -1658,11 +1686,10 @@ function renderRewriteCard(
       });
       return;
     }
-    session.workingText = rewrite.text;
+    if (!(await writeSession(content, session, rewrite.text))) return;
     session.suggestions = [];
     session.rewrite = null;
     session.initialEmpty = false;
-    writeSession(session);
     renderSuggestionCards(content, session);
   });
   const dismiss = document.createElement('button');
@@ -1729,7 +1756,7 @@ function renderIssueCard(
       ? `Copy this fix for ${original || 'this suggestion'}`
       : `Accept change from ${original || 'empty'} to ${fixed || 'empty'}`
   );
-  accept.addEventListener('click', () => {
+  accept.addEventListener('click', async () => {
     const focusAt = () => indexAfterRemoval(cardIndex, visibleCardCount(session));
     if (session.isComplex) {
       accept.disabled = true;
@@ -1755,8 +1782,7 @@ function renderIssueCard(
     }
     const applied = applySuggestion(session.workingText, suggestion);
     if (applied.changed) {
-      session.workingText = applied.text;
-      writeSession(session);
+      if (!(await writeSession(content, session, applied.text))) return;
       session.suggestions = removeSuggestion(
         session.suggestions,
         suggestion.id,
@@ -1986,6 +2012,23 @@ async function handleGrammarCheck(): Promise<void> {
         suffix = full.slice(end);
       } else {
         range = stateManager.getSelectedRange()?.cloneRange() ?? null;
+        const root = lexicalRoot(anchor);
+        if (root) {
+          const node = lexicalText(root);
+          if (
+            node &&
+            range &&
+            range.startContainer === node &&
+            range.endContainer === node &&
+            range.toString() === text
+          ) {
+            prefix = node.data.slice(0, range.startOffset).trimStart();
+            suffix = node.data.slice(range.endOffset).trimEnd();
+          } else {
+            isComplex = true;
+            canApply = false;
+          }
+        }
       }
     }
 
